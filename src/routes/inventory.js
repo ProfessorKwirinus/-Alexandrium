@@ -212,4 +212,60 @@ router.get('/items', async (req, res) => {
 
     return res.status(200).json(items);
 });
+function validateId(value) {
+    if (
+        typeof value !== 'string' ||
+        !/^[0-9]+$/.test(value)
+    ) {
+        throw new HttpError(
+            400,
+            'INVALID_INPUT',
+            'Item ID must be a positive integer.'
+        );
+    }
+
+    const id = Number(value);
+
+    if (
+        !Number.isInteger(id) ||
+        id < 1 ||
+        id > 2147483647
+    ) {
+        throw new HttpError(
+            400,
+            'INVALID_INPUT',
+            'Item ID is outside the allowed range.'
+        );
+    }
+
+    return id;
+}
+
+async function findItem(pool, id) {
+    const result = await pool.query(
+        `SELECT *
+         FROM items
+         WHERE id = $1`,
+        [id]
+    );
+
+    if (result.rows.length === 0) {
+        throw new HttpError(
+            404,
+            'ITEM_NOT_FOUND',
+            'Inventory item not found.'
+        );
+    }
+
+    return result.rows[0];
+}
+router.get('/items/:id', async (req, res) => {
+    const pool = req.app.locals.pool;
+
+    const id = validateId(req.params.id);
+
+    const row = await findItem(pool, id);
+
+    return res.status(200).json(toItem(row));
+});
 module.exports = router;

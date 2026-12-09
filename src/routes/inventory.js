@@ -510,4 +510,128 @@ router.get('/items/:id/photo', async (req, res) => {
         'X-Content-Type-Options': 'nosniff'
     }).end(photo);
 });
+router.put(
+    '/items/:id/photo',
+
+    requireMediaType('multipart/form-data'),
+
+    uploadPhoto,
+
+    async (req, res) => {
+        const pool = req.app.locals.pool;
+        const photoDirectory =
+            req.app.locals.photoDirectory;
+
+        const id = validateId(req.params.id);
+
+        validateTextFields(req.body || {}, []);
+
+        if (!req.file) {
+            throw new HttpError(
+                400,
+                'INVALID_INPUT',
+                'Photograph is required.'
+            );
+        }
+
+        const photoType = detectPhotoType(req.file);
+
+        const newFilename =
+            randomUUID() + photoType.extension;
+
+        const newPhotoPath = path.join(
+            photoDirectory,
+            newFilename
+        );
+
+        const client = await pool.connect();
+
+        let oldFilename = null;
+        let newFileCreated = false;
+        let commitStarted = false;
+
+        try {
+            await client.query('BEGIN');
+
+            const result = await client.query(
+                `SELECT *
+                 FROM items
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [id]
+            );
+
+            if (result.rows.length === 0) {
+                throw new HttpError(
+                    404,
+                    'ITEM_NOT_FOUND',
+                    'Inventory item not found.'
+                );
+            }
+
+            oldFilename =
+                result.rows[0].photo_filename;
+
+            const fileHandle = await fs.open(
+                newPhotoPath,
+                'wx'
+            );
+
+            newFileCreated = true;
+
+            try {
+                await fileHandle.writeFile(
+                    req.file.buffer
+                );
+            } finally {
+                await fileHandle.close();
+            }
+
+            await client.query(
+                `UPDATE items
+                 SET
+                     photo_filename = $2,
+                     photo_mime = $3
+                 WHERE id = $1`,
+                [
+                    id,
+                    newFilename,
+                    photoType.mime
+                ]
+            );
+
+            commitStarted = true;
+
+            await client.query('COMMIT');
+
+        } catch (error) {
+            await client.query('ROLLBACK')
+                .catch(console.error);
+
+            if (newFileCreated && !commitStarted) {
+                await fs.rm(newPhotoPath, {
+                    force: true
+                }).catch(console.error);
+            }
+
+            throw error;
+
+        } finally {
+            client.release();
+        }
+
+        if (oldFilename) {
+            const oldPhotoPath = path.join(
+                photoDirectory,
+                oldFilename
+            );
+
+            await fs.rm(oldPhotoPath, {
+                force: true
+            });
+        }
+
+        return res.status(204).end();
+    }
+);
 module.exports = router;

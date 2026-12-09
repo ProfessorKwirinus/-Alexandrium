@@ -199,5 +199,17 @@ router.post(
             .json(item);
     }
 );
+router.get('/items', async (req, res) => {
+    const pool = req.app.locals.pool;
 
+    const result = await pool.query(
+        `SELECT *
+         FROM items
+         ORDER BY id ASC`
+    );
+
+    const items = result.rows.map(toItem);
+
+    return res.status(200).json(items);
+});
 module.exports = router;

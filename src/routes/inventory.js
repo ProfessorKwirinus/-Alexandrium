@@ -431,4 +431,83 @@ router.patch(
             .json(toItem(result.rows[0]));
     }
 );
+router.get('/items/:id/photo', async (req, res) => {
+    const pool = req.app.locals.pool;
+    const photoDirectory = req.app.locals.photoDirectory;
+
+    const id = validateId(req.params.id);
+
+    const client = await pool.connect();
+
+    let photo;
+    let photoMime;
+
+    try {
+        await client.query('BEGIN');
+
+        const result = await client.query(
+            `SELECT *
+             FROM items
+             WHERE id = $1
+             FOR SHARE`,
+            [id]
+        );
+
+        if (result.rows.length === 0) {
+            throw new HttpError(
+                404,
+                'ITEM_NOT_FOUND',
+                'Inventory item not found.'
+            );
+        }
+
+        const item = result.rows[0];
+
+        if (!item.photo_filename) {
+            throw new HttpError(
+                404,
+                'PHOTO_NOT_FOUND',
+                'Photograph does not exist.'
+            );
+        }
+
+        const photoPath = path.join(
+            photoDirectory,
+            item.photo_filename
+        );
+
+        try {
+            photo = await fs.readFile(photoPath);
+        } catch (error) {
+            if (error.code === 'ENOENT') {
+                throw new HttpError(
+                    404,
+                    'PHOTO_NOT_FOUND',
+                    'Photograph does not exist.'
+                );
+            }
+
+            throw error;
+        }
+
+        photoMime = item.photo_mime;
+
+        await client.query('COMMIT');
+
+    } catch (error) {
+        await client.query('ROLLBACK').catch(console.error);
+        throw error;
+
+    } finally {
+        client.release();
+    }
+
+    return res.status(200).set({
+        'Content-Type': photoMime,
+        'Content-Disposition': 'inline',
+        'Content-Length': String(photo.length),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+    }).end(photo);
+});
 module.exports = router;

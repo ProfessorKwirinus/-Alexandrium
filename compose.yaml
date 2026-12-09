@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:16
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Database name is required}
+      POSTGRES_USER: ${POSTGRES_USER:?Database user is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Database password is required}
+
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  server:
+    build: .
+
+    env_file:
+      - .env
+
+    command:
+      - node
+      - src/server.js
+      - --host
+      - "${SERVER_HOST:?Server address is required}"
+      - --port
+      - "${SERVER_PORT:?Server port is required}"
+      - --photo-dir
+      - "${PHOTO_DIR:?Photo directory is required}"
+
+    ports:
+      - "127.0.0.1:${SERVER_PORT}:${SERVER_PORT}"
+
+    volumes:
+      - photos_data:${PHOTO_DIR}
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db_data:
+  photos_data:

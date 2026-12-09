@@ -1,0 +1,19 @@
+{
+  "name": "alexandrium",
+  "version": "1.0.0",
+  "description": "Rare book inventory service",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "commander": "13.1.0",
+    "dotenv": "16.6.1",
+    "express": "5.3.0",
+    "pg": "8.23.1"
+  }
+}

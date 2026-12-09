@@ -22,6 +22,11 @@ const parseJson = express.json({
             .decode(buffer);
     }
 });
+const parseForm = express.urlencoded({
+    extended: false,
+    limit: '64kb',
+    parameterLimit: 65537
+});
 
 function toItem(row) {
     return {
@@ -672,4 +677,131 @@ router.delete('/items/:id', async (req, res) => {
 
     return res.status(204).end();
 });
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+function renderSearchResult(item, includePhoto) {
+    let photoSection = '';
+
+    if (includePhoto) {
+        if (item.photo_filename) {
+            photoSection = `
+                <p>
+                    <a href="/items/${item.id}/photo">
+                        View photograph
+                    </a>
+                </p>
+            `;
+        } else {
+            photoSection = `
+                <p>Photograph is not available.</p>
+            `;
+        }
+    }
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Alexandrium - Search Result</title>
+</head>
+<body>
+
+    <h1>Alexandrium</h1>
+
+    <h2>Inventory Search Result</h2>
+
+    <p>
+        <strong>ID:</strong>
+        ${item.id}
+    </p>
+
+    <p>
+        <strong>Name:</strong>
+        ${escapeHtml(item.name)}
+    </p>
+
+    <p>
+        <strong>Description:</strong>
+        ${escapeHtml(
+            item.description ?? 'No description.'
+        )}
+    </p>
+
+    ${photoSection}
+
+    <hr>
+
+    <p>
+        <a href="/search-form">Back to search</a>
+    </p>
+
+    <p>
+        <a href="/register">Register another item</a>
+    </p>
+
+</body>
+</html>`;
+}
+async function handleSearch(req, res) {
+    const pool = req.app.locals.pool;
+
+    const input = req.method === 'POST'
+        ? (req.body || {})
+        : req.query;
+
+    validateTextFields(input, [
+        'id',
+        'includePhoto'
+    ]);
+
+    const id = validateId(input.id);
+
+    if (
+        Object.hasOwn(input, 'includePhoto') &&
+        input.includePhoto !== 'on'
+    ) {
+        throw new HttpError(
+            400,
+            'INVALID_INPUT',
+            'Invalid includePhoto value.'
+        );
+    }
+
+    const includePhoto =
+        input.includePhoto === 'on';
+
+    const item = await findItem(pool, id);
+
+    const html = renderSearchResult(
+        item,
+        includePhoto
+    );
+
+    return res
+        .status(200)
+        .type('html')
+        .send(html);
+}
+router.get(
+    '/search',
+    handleSearch
+);
+
+router.post(
+    '/search',
+
+    requireMediaType(
+        'application/x-www-form-urlencoded'
+    ),
+
+    parseForm,
+
+    handleSearch
+);
 module.exports = router;

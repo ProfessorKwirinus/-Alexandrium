@@ -5,6 +5,11 @@ const path = require('node:path');
 const { once } = require('node:events');
 
 const { createPool } = require('./db');
+const inventoryRouter = require('./routes/inventory');
+
+const {
+    errorHandler
+} = require('./middleware/errors');
 
 require('dotenv').config();
 
@@ -40,6 +45,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const photoDirectory = path.resolve(options.photoDir);
 
 const app = express();
+app.use(inventoryRouter);
+
+app.use(errorHandler);
 
 let pool;
 
@@ -54,6 +62,9 @@ async function start() {
         );
 
         pool = createPool();
+        pool.on('error', (error) => {
+    console.error('PostgreSQL pool error:', error.message);
+});
 
         await pool.query('SELECT 1');
 

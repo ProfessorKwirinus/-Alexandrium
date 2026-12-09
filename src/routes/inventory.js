@@ -1,0 +1,203 @@
+const express = require('express');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+
+const { HttpError } = require('../middleware/errors');
+
+const {
+    MAX_FIELD_SIZE,
+    requireMediaType,
+    uploadPhoto,
+    detectPhotoType
+} = require('../middleware/upload');
+
+const router = express.Router();
+
+function toItem(row) {
+    return {
+        id: row.id,
+        name: row.name,
+        description: row.description,
+
+        photoUrl: row.photo_filename
+            ? `/items/${row.id}/photo`
+            : null
+    };
+}
+
+function validateTextFields(body, allowedFields) {
+    for (const [key, value] of Object.entries(body)) {
+        if (!allowedFields.includes(key)) {
+            throw new HttpError(
+                400,
+                'INVALID_INPUT',
+                `Unknown field: ${key}.`
+            );
+        }
+
+        if (typeof value !== 'string') {
+            throw new HttpError(
+                400,
+                'INVALID_INPUT',
+                `Invalid or repeated field: ${key}.`
+            );
+        }
+
+        if (Buffer.byteLength(value, 'utf8') > MAX_FIELD_SIZE) {
+            throw new HttpError(
+                413,
+                'PAYLOAD_TOO_LARGE',
+                'Text field exceeds the size limit.'
+            );
+        }
+
+        if (value.includes('\0')) {
+            throw new HttpError(
+                400,
+                'INVALID_INPUT',
+                `Invalid characters in field: ${key}.`
+            );
+        }
+    }
+}
+
+function validateName(value) {
+    if (
+        typeof value !== 'string' ||
+        !value.trim()
+    ) {
+        throw new HttpError(
+            400,
+            'INVALID_INPUT',
+            'Item name is required.'
+        );
+    }
+
+    const name = value.trim();
+
+    if (Array.from(name).length > 255) {
+        throw new HttpError(
+            400,
+            'INVALID_INPUT',
+            'Item name must not exceed 255 characters.'
+        );
+    }
+
+    return name;
+}
+
+function validateDescription(value) {
+    if (value === undefined || value === null) {
+        return null;
+    }
+
+    if (
+        typeof value !== 'string' ||
+        Array.from(value).length > 10000
+    ) {
+        throw new HttpError(
+            400,
+            'INVALID_INPUT',
+            'Description must not exceed 10000 characters.'
+        );
+    }
+
+    return value;
+}
+
+router.post(
+    '/register',
+
+    requireMediaType('multipart/form-data'),
+
+    uploadPhoto,
+
+    async (req, res) => {
+        const pool = req.app.locals.pool;
+        const photoDirectory =
+            req.app.locals.photoDirectory;
+
+        const body = req.body || {};
+
+        validateTextFields(body, [
+            'inventory_name',
+            'description'
+        ]);
+
+        const name = validateName(
+            body.inventory_name
+        );
+
+        const description = validateDescription(
+            body.description
+        );
+
+        let photoFilename = null;
+        let photoMime = null;
+        let photoPath = null;
+
+        if (req.file) {
+            const photoType = detectPhotoType(
+                req.file
+            );
+
+            photoFilename =
+                randomUUID() + photoType.extension;
+
+            photoMime = photoType.mime;
+
+            photoPath = path.join(
+                photoDirectory,
+                photoFilename
+            );
+
+            await fs.writeFile(
+                photoPath,
+                req.file.buffer,
+                { flag: 'wx' }
+            );
+        }
+
+        let result;
+
+        try {
+            result = await pool.query(
+                `INSERT INTO items
+                    (
+                        name,
+                        description,
+                        photo_filename,
+                        photo_mime
+                    )
+                 VALUES ($1, $2, $3, $4)
+                 RETURNING *`,
+
+                [
+                    name,
+                    description,
+                    photoFilename,
+                    photoMime
+                ]
+            );
+
+        } catch (error) {
+            if (photoPath) {
+                await fs.rm(photoPath, {
+                    force: true
+                }).catch(console.error);
+            }
+
+            throw error;
+        }
+
+        const item = toItem(result.rows[0]);
+
+        return res
+            .location(`/items/${item.id}`)
+            .status(201)
+            .json(item);
+    }
+);
+
+module.exports = router;

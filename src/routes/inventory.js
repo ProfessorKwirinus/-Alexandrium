@@ -634,4 +634,42 @@ router.put(
         return res.status(204).end();
     }
 );
+router.delete('/items/:id', async (req, res) => {
+    const pool = req.app.locals.pool;
+    const photoDirectory =
+        req.app.locals.photoDirectory;
+
+    const id = validateId(req.params.id);
+
+    const result = await pool.query(
+        `DELETE FROM items
+         WHERE id = $1
+         RETURNING photo_filename`,
+        [id]
+    );
+
+    if (result.rows.length === 0) {
+        throw new HttpError(
+            404,
+            'ITEM_NOT_FOUND',
+            'Inventory item not found.'
+        );
+    }
+
+    const photoFilename =
+        result.rows[0].photo_filename;
+
+    if (photoFilename) {
+        const photoPath = path.join(
+            photoDirectory,
+            photoFilename
+        );
+
+        await fs.rm(photoPath, {
+            force: true
+        });
+    }
+
+    return res.status(204).end();
+});
 module.exports = router;

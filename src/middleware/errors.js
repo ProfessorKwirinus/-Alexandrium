@@ -12,6 +12,38 @@ function errorHandler(error, req, res, next) {
         return next(error);
     }
 
+    if (
+        error.type === 'entity.parse.failed' ||
+        error.type === 'request.aborted' ||
+        error.type === 'request.size.invalid' ||
+        error instanceof URIError
+    ) {
+        error = new HttpError(
+            400,
+            'INVALID_INPUT',
+            'Invalid request data.'
+        );
+    }
+
+    if (error.type === 'entity.too.large') {
+        error = new HttpError(
+            413,
+            'PAYLOAD_TOO_LARGE',
+            'Request body exceeds the size limit.'
+        );
+    }
+
+    if (
+        error.type === 'charset.unsupported' ||
+        error.type === 'encoding.unsupported'
+    ) {
+        error = new HttpError(
+            415,
+            'UNSUPPORTED_MEDIA_TYPE',
+            'Unsupported request encoding.'
+        );
+    }
+
     if (error instanceof HttpError) {
         return res.status(error.status).json({
             error: {

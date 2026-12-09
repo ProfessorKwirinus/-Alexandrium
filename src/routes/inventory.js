@@ -13,6 +13,15 @@ const {
 } = require('../middleware/upload');
 
 const router = express.Router();
+const parseJson = express.json({
+    limit: '100kb',
+    strict: true,
+
+    verify: (req, res, buffer, encoding) => {
+        req.rawJson = new TextDecoder(encoding)
+            .decode(buffer);
+    }
+});
 
 function toItem(row) {
     return {
@@ -268,4 +277,158 @@ router.get('/items/:id', async (req, res) => {
 
     return res.status(200).json(toItem(row));
 });
+function validateJsonFields(req) {
+    const body = req.body;
+
+    if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body)
+    ) {
+        throw new HttpError(
+            400,
+            'INVALID_INPUT',
+            'A JSON object is required.'
+        );
+    }
+
+    const allowedFields = [
+        'name',
+        'description'
+    ];
+
+    const fields = Object.keys(body);
+
+    if (fields.length === 0) {
+        throw new HttpError(
+            400,
+            'INVALID_INPUT',
+            'At least one field must be provided.'
+        );
+    }
+
+    for (const field of fields) {
+        if (!allowedFields.includes(field)) {
+            throw new HttpError(
+                400,
+                'INVALID_INPUT',
+                `Unknown or read-only field: ${field}.`
+            );
+        }
+
+        if (
+            typeof body[field] === 'string' &&
+            body[field].includes('\0')
+        ) {
+            throw new HttpError(
+                400,
+                'INVALID_INPUT',
+                `Invalid characters in field: ${field}.`
+            );
+        }
+    }
+
+    const seenFields = new Set();
+
+    const raw = req.rawJson || '';
+
+    const tokens = raw.matchAll(
+        /"(?:[^"\\]|\\[\s\S])*"/g
+    );
+
+    for (const token of tokens) {
+        const remaining = raw.slice(
+            token.index + token[0].length
+        );
+
+        if (/^\s*:/.test(remaining)) {
+            const field = JSON.parse(token[0]);
+
+            if (seenFields.has(field)) {
+                throw new HttpError(
+                    400,
+                    'INVALID_INPUT',
+                    `Repeated JSON field: ${field}.`
+                );
+            }
+
+            seenFields.add(field);
+        }
+    }
+}
+router.patch(
+    '/items/:id',
+
+    requireMediaType('application/json'),
+
+    parseJson,
+
+    async (req, res) => {
+        const pool = req.app.locals.pool;
+
+        const id = validateId(req.params.id);
+
+        validateJsonFields(req);
+
+        const body = req.body;
+
+        const hasName = Object.hasOwn(
+            body,
+            'name'
+        );
+
+        const hasDescription = Object.hasOwn(
+            body,
+            'description'
+        );
+
+        const name = hasName
+            ? validateName(body.name)
+            : null;
+
+        const description = hasDescription
+            ? validateDescription(body.description)
+            : null;
+
+        const result = await pool.query(
+            `UPDATE items
+             SET
+                 name = CASE
+                     WHEN $2::boolean
+                     THEN $3::varchar
+                     ELSE name
+                 END,
+
+                 description = CASE
+                     WHEN $4::boolean
+                     THEN $5::text
+                     ELSE description
+                 END
+
+             WHERE id = $1
+
+             RETURNING *`,
+
+            [
+                id,
+                hasName,
+                name,
+                hasDescription,
+                description
+            ]
+        );
+
+        if (result.rows.length === 0) {
+            throw new HttpError(
+                404,
+                'ITEM_NOT_FOUND',
+                'Inventory item not found.'
+            );
+        }
+
+        return res
+            .status(200)
+            .json(toItem(result.rows[0]));
+    }
+);
 module.exports = router;
